@@ -1,11 +1,10 @@
 
 /*
- * Copyright (c) Hanada
- * Copyright (c) 2014 Wandenberg Peixoto
+ * Copyright (C) Hanada
+ * Copyright (C) 2014 Wandenberg Peixoto
  */
 
 
-#include <nginx.h>
 #include <ngx_config.h>
 #include <ngx_core.h>
 #include <ngx_http.h>
@@ -37,33 +36,33 @@
 
 
 typedef struct {
-    ngx_str_t                 name;
-    ngx_uint_t                wildcard;
+    ngx_str_t                            name;
+    ngx_uint_t                           wildcard;
 } ngx_http_sorted_args_filter_t;
 
 
 typedef struct {
-    ngx_array_t              *args;
-    ngx_uint_t                mode;
-    ngx_flag_t                case_insensitive;
+    ngx_array_t                         *args;
+    ngx_uint_t                           mode;
+    ngx_flag_t                           case_insensitive;
 } ngx_http_sorted_args_filter_conf_t;
 
 
 typedef struct {
 #if (NGX_EXPR)
-    ngx_array_t              *filter;
-    ngx_array_t              *order;
-    ngx_array_t              *dedupe;
-    ngx_array_t              *clear_valueless_args;
-    ngx_array_t              *clear_invalid_args;
-    ngx_array_t              *overwrite;
+    ngx_array_t                         *filter;
+    ngx_array_t                         *order;
+    ngx_array_t                         *dedupe;
+    ngx_array_t                         *clear_valueless_args;
+    ngx_array_t                         *clear_invalid_args;
+    ngx_array_t                         *overwrite;
 #else
     ngx_http_sorted_args_filter_conf_t  *filter;
-    ngx_uint_t                order;
-    ngx_uint_t                dedupe;
-    ngx_flag_t                clear_valueless_args;
-    ngx_flag_t                clear_invalid_args;
-    ngx_flag_t                overwrite;
+    ngx_uint_t                           order;
+    ngx_uint_t                           dedupe;
+    ngx_flag_t                           clear_valueless_args;
+    ngx_flag_t                           clear_invalid_args;
+    ngx_flag_t                           overwrite;
 #endif
 } ngx_http_sorted_args_loc_conf_t;
 
@@ -78,31 +77,25 @@ typedef struct {
 
 
 typedef struct {
-    ngx_queue_t               args_queue;
+    ngx_str_t                            args;
+    ngx_queue_t                          args_queue;
 } ngx_http_sorted_args_ctx_t;
 
 
 typedef struct {
-    ngx_queue_t               queue;
-    ngx_str_t                 key;
-    ngx_str_t                 complete;
-    ngx_uint_t                index;
+    ngx_queue_t                          queue;
+    ngx_str_t                            key;
+    ngx_str_t                            complete;
+    ngx_uint_t                           index;
 } ngx_http_sorted_args_arg_t;
 
 
 static ngx_int_t ngx_http_sorted_args_add_variables(ngx_conf_t *cf);
-static ngx_int_t ngx_http_sorted_args_init(ngx_conf_t *cf);
-
 static void *ngx_http_sorted_args_create_loc_conf(ngx_conf_t *cf);
 static char *ngx_http_sorted_args_merge_loc_conf(ngx_conf_t *cf, void *parent,
     void *child);
-static char *ngx_http_sorted_args_filter(ngx_conf_t *cf,
-    ngx_command_t *cmd, void *conf);
-
-static ngx_int_t ngx_http_sorted_args_cmp_args(const ngx_queue_t *one,
-    const ngx_queue_t *two);
-static ngx_int_t ngx_http_sorted_args_process(ngx_http_request_t *r,
-    ngx_str_t *result);
+static char *ngx_http_sorted_args_filter(ngx_conf_t *cf, ngx_command_t *cmd,
+    void *conf);
 static ngx_int_t ngx_http_sorted_args_str_eq(ngx_str_t *one, ngx_str_t *two,
     ngx_flag_t case_insensitive);
 static ngx_int_t ngx_http_sorted_args_str_cmp(ngx_str_t *one, ngx_str_t *two);
@@ -110,18 +103,20 @@ static ngx_int_t ngx_http_sorted_args_match_filter(
     ngx_http_sorted_args_filter_conf_t *filter_conf,
     ngx_http_sorted_args_filter_t *filter, ngx_str_t *key);
 static ngx_int_t ngx_http_sorted_args_should_output_arg(
-    ngx_http_sorted_args_runtime_conf_t *rcf,
-    ngx_http_sorted_args_arg_t *arg);
+    ngx_http_sorted_args_runtime_conf_t *rcf, ngx_http_sorted_args_arg_t *arg);
 static ngx_int_t ngx_http_sorted_args_same_key(
     ngx_http_sorted_args_arg_t *one, ngx_http_sorted_args_arg_t *two);
 static ngx_int_t ngx_http_sorted_args_dedupe_arg(
     ngx_http_sorted_args_runtime_conf_t *rcf,
-    ngx_http_sorted_args_ctx_t *ctx,
-    ngx_http_sorted_args_arg_t *arg);
-
-static ngx_int_t ngx_http_sorted_args_handler(ngx_http_request_t *r);
+    ngx_http_sorted_args_ctx_t *ctx, ngx_http_sorted_args_arg_t *arg);
+static ngx_int_t ngx_http_sorted_args_cmp_args(const ngx_queue_t *one,
+    const ngx_queue_t *two);
+static ngx_int_t ngx_http_sorted_args_process(ngx_http_request_t *r,
+    ngx_str_t *result);
 static ngx_int_t ngx_http_sorted_args_variable(ngx_http_request_t *r,
     ngx_http_variable_value_t *v, uintptr_t data);
+static ngx_int_t ngx_http_sorted_args_handler(ngx_http_request_t *r);
+static ngx_int_t ngx_http_sorted_args_init(ngx_conf_t *cf);
 
 
 static ngx_conf_enum_t  ngx_http_sorted_args_order[] = {
@@ -142,27 +137,30 @@ static ngx_conf_enum_t  ngx_http_sorted_args_dedupe[] = {
 static ngx_command_t  ngx_http_sorted_args_commands[] = {
 
     { ngx_string("sorted_args_filter"),
-      NGX_HTTP_MAIN_CONF|NGX_HTTP_SRV_CONF|NGX_HTTP_LOC_CONF|NGX_HTTP_LIF_CONF
 #if (NGX_EXPR)
+      NGX_HTTP_MAIN_CONF|NGX_HTTP_SRV_CONF|NGX_HTTP_LOC_CONF|NGX_HTTP_LIF_CONF
                         |NGX_HTTP_MAIN_WHEN_CONF|NGX_HTTP_SRV_WHEN_CONF
                         |NGX_HTTP_LOC_WHEN_CONF
-#endif
                         |NGX_CONF_1MORE,
+#else
+      NGX_HTTP_MAIN_CONF|NGX_HTTP_SRV_CONF|NGX_HTTP_LOC_CONF|NGX_HTTP_LIF_CONF
+                        |NGX_CONF_1MORE,
+#endif
       ngx_http_sorted_args_filter,
       NGX_HTTP_LOC_CONF_OFFSET,
       offsetof(ngx_http_sorted_args_loc_conf_t, filter),
       NULL },
 
     { ngx_string("sorted_args_clear_valueless_args"),
-      NGX_HTTP_MAIN_CONF|NGX_HTTP_SRV_CONF|NGX_HTTP_LOC_CONF|NGX_HTTP_LIF_CONF
 #if (NGX_EXPR)
+      NGX_HTTP_MAIN_CONF|NGX_HTTP_SRV_CONF|NGX_HTTP_LOC_CONF|NGX_HTTP_LIF_CONF
                         |NGX_HTTP_MAIN_WHEN_CONF|NGX_HTTP_SRV_WHEN_CONF
                         |NGX_HTTP_LOC_WHEN_CONF
-#endif
                         |NGX_CONF_FLAG,
-#if (NGX_EXPR)
       ngx_conf_set_conditional_flag_slot,
 #else
+      NGX_HTTP_MAIN_CONF|NGX_HTTP_SRV_CONF|NGX_HTTP_LOC_CONF|NGX_HTTP_LIF_CONF
+                        |NGX_CONF_FLAG,
       ngx_conf_set_flag_slot,
 #endif
       NGX_HTTP_LOC_CONF_OFFSET,
@@ -170,15 +168,15 @@ static ngx_command_t  ngx_http_sorted_args_commands[] = {
       NULL },
 
     { ngx_string("sorted_args_clear_invalid_args"),
-      NGX_HTTP_MAIN_CONF|NGX_HTTP_SRV_CONF|NGX_HTTP_LOC_CONF|NGX_HTTP_LIF_CONF
 #if (NGX_EXPR)
+      NGX_HTTP_MAIN_CONF|NGX_HTTP_SRV_CONF|NGX_HTTP_LOC_CONF|NGX_HTTP_LIF_CONF
                         |NGX_HTTP_MAIN_WHEN_CONF|NGX_HTTP_SRV_WHEN_CONF
                         |NGX_HTTP_LOC_WHEN_CONF
-#endif
                         |NGX_CONF_FLAG,
-#if (NGX_EXPR)
       ngx_conf_set_conditional_flag_slot,
 #else
+      NGX_HTTP_MAIN_CONF|NGX_HTTP_SRV_CONF|NGX_HTTP_LOC_CONF|NGX_HTTP_LIF_CONF
+                        |NGX_CONF_FLAG,
       ngx_conf_set_flag_slot,
 #endif
       NGX_HTTP_LOC_CONF_OFFSET,
@@ -186,15 +184,15 @@ static ngx_command_t  ngx_http_sorted_args_commands[] = {
       NULL },
 
     { ngx_string("sorted_args_order"),
-      NGX_HTTP_MAIN_CONF|NGX_HTTP_SRV_CONF|NGX_HTTP_LOC_CONF|NGX_HTTP_LIF_CONF
 #if (NGX_EXPR)
+      NGX_HTTP_MAIN_CONF|NGX_HTTP_SRV_CONF|NGX_HTTP_LOC_CONF|NGX_HTTP_LIF_CONF
                         |NGX_HTTP_MAIN_WHEN_CONF|NGX_HTTP_SRV_WHEN_CONF
                         |NGX_HTTP_LOC_WHEN_CONF
-#endif
                         |NGX_CONF_TAKE1,
-#if (NGX_EXPR)
       ngx_conf_set_conditional_enum_slot,
 #else
+      NGX_HTTP_MAIN_CONF|NGX_HTTP_SRV_CONF|NGX_HTTP_LOC_CONF|NGX_HTTP_LIF_CONF
+                        |NGX_CONF_TAKE1,
       ngx_conf_set_enum_slot,
 #endif
       NGX_HTTP_LOC_CONF_OFFSET,
@@ -202,15 +200,15 @@ static ngx_command_t  ngx_http_sorted_args_commands[] = {
       &ngx_http_sorted_args_order },
 
     { ngx_string("sorted_args_dedupe"),
-      NGX_HTTP_MAIN_CONF|NGX_HTTP_SRV_CONF|NGX_HTTP_LOC_CONF|NGX_HTTP_LIF_CONF
 #if (NGX_EXPR)
+      NGX_HTTP_MAIN_CONF|NGX_HTTP_SRV_CONF|NGX_HTTP_LOC_CONF|NGX_HTTP_LIF_CONF
                         |NGX_HTTP_MAIN_WHEN_CONF|NGX_HTTP_SRV_WHEN_CONF
                         |NGX_HTTP_LOC_WHEN_CONF
-#endif
                         |NGX_CONF_TAKE1,
-#if (NGX_EXPR)
       ngx_conf_set_conditional_enum_slot,
 #else
+      NGX_HTTP_MAIN_CONF|NGX_HTTP_SRV_CONF|NGX_HTTP_LOC_CONF|NGX_HTTP_LIF_CONF
+                        |NGX_CONF_TAKE1,
       ngx_conf_set_enum_slot,
 #endif
       NGX_HTTP_LOC_CONF_OFFSET,
@@ -218,15 +216,15 @@ static ngx_command_t  ngx_http_sorted_args_commands[] = {
       &ngx_http_sorted_args_dedupe },
 
     { ngx_string("sorted_args_overwrite"),
-      NGX_HTTP_MAIN_CONF|NGX_HTTP_SRV_CONF|NGX_HTTP_LOC_CONF|NGX_HTTP_LIF_CONF
 #if (NGX_EXPR)
+      NGX_HTTP_MAIN_CONF|NGX_HTTP_SRV_CONF|NGX_HTTP_LOC_CONF|NGX_HTTP_LIF_CONF
                         |NGX_HTTP_MAIN_WHEN_CONF|NGX_HTTP_SRV_WHEN_CONF
                         |NGX_HTTP_LOC_WHEN_CONF
-#endif
                         |NGX_CONF_FLAG,
-#if (NGX_EXPR)
       ngx_conf_set_conditional_flag_slot,
 #else
+      NGX_HTTP_MAIN_CONF|NGX_HTTP_SRV_CONF|NGX_HTTP_LOC_CONF|NGX_HTTP_LIF_CONF
+                        |NGX_CONF_FLAG,
       ngx_conf_set_flag_slot,
 #endif
       NGX_HTTP_LOC_CONF_OFFSET,
@@ -238,52 +236,46 @@ static ngx_command_t  ngx_http_sorted_args_commands[] = {
 
 
 static ngx_http_module_t  ngx_http_sorted_args_module_ctx = {
-    ngx_http_sorted_args_add_variables,             /* preconfiguration */
-    ngx_http_sorted_args_init,                      /* postconfiguration */
+    ngx_http_sorted_args_add_variables,    /* preconfiguration */
+    ngx_http_sorted_args_init,             /* postconfiguration */
 
-    NULL,                                           /* create main conf */
-    NULL,                                           /* init main conf */
+    NULL,                                  /* create main configuration */
+    NULL,                                  /* init main configuration */
 
-    NULL,                                           /* create server conf */
-    NULL,                                           /* merge server conf */
+    NULL,                                  /* create server configuration */
+    NULL,                                  /* merge server configuration */
 
-    ngx_http_sorted_args_create_loc_conf,           /* create location conf */
-    ngx_http_sorted_args_merge_loc_conf             /* merge location conf */
+    ngx_http_sorted_args_create_loc_conf,  /* create location configuration */
+    ngx_http_sorted_args_merge_loc_conf    /* merge location configuration */
 };
 
 
 ngx_module_t  ngx_http_sorted_args_module = {
     NGX_MODULE_V1,
-    &ngx_http_sorted_args_module_ctx,               /* module context */
-    ngx_http_sorted_args_commands,                  /* module directives */
-    NGX_HTTP_MODULE,                                /* module type */
-    NULL,                                           /* init master */
-    NULL,                                           /* init module */
-    NULL,                                           /* init process */
-    NULL,                                           /* init thread */
-    NULL,                                           /* exit thread */
-    NULL,                                           /* exit process */
-    NULL,                                           /* exit master */
+    &ngx_http_sorted_args_module_ctx,      /* module context */
+    ngx_http_sorted_args_commands,         /* module directives */
+    NGX_HTTP_MODULE,                       /* module type */
+    NULL,                                  /* init master */
+    NULL,                                  /* init module */
+    NULL,                                  /* init process */
+    NULL,                                  /* init thread */
+    NULL,                                  /* exit thread */
+    NULL,                                  /* exit process */
+    NULL,                                  /* exit master */
     NGX_MODULE_V1_PADDING
 };
 
 
 static ngx_http_variable_t  ngx_http_sorted_args_vars[] = {
 
-    { ngx_string("sorted_args"), NULL,
-      ngx_http_sorted_args_variable,
-      NGX_HTTP_SORTED_ARGS_VARIABLE_ARGS,
-      NGX_HTTP_VAR_NOCACHEABLE, 0 },
+    { ngx_string("sorted_args"), NULL, ngx_http_sorted_args_variable,
+      NGX_HTTP_SORTED_ARGS_VARIABLE_ARGS, NGX_HTTP_VAR_NOCACHEABLE, 0 },
 
-    { ngx_string("sorted_is_args"), NULL,
-      ngx_http_sorted_args_variable,
-      NGX_HTTP_SORTED_ARGS_VARIABLE_IS_ARGS,
-      NGX_HTTP_VAR_NOCACHEABLE, 0 },
+    { ngx_string("sorted_is_args"), NULL, ngx_http_sorted_args_variable,
+      NGX_HTTP_SORTED_ARGS_VARIABLE_IS_ARGS, NGX_HTTP_VAR_NOCACHEABLE, 0 },
 
-    { ngx_string("sorted_has_args"), NULL,
-      ngx_http_sorted_args_variable,
-      NGX_HTTP_SORTED_ARGS_VARIABLE_HAS_ARGS,
-      NGX_HTTP_VAR_NOCACHEABLE, 0 },
+    { ngx_string("sorted_has_args"), NULL, ngx_http_sorted_args_variable,
+      NGX_HTTP_SORTED_ARGS_VARIABLE_HAS_ARGS, NGX_HTTP_VAR_NOCACHEABLE, 0 },
 
       ngx_http_null_variable
 };
@@ -319,6 +311,7 @@ ngx_http_sorted_args_create_loc_conf(ngx_conf_t *cf)
     }
 
     conf->filter = NGX_CONF_UNSET_PTR;
+
 #if (NGX_EXPR)
     conf->order = NGX_CONF_UNSET_PTR;
     conf->dedupe = NGX_CONF_UNSET_PTR;
@@ -364,8 +357,7 @@ ngx_http_sorted_args_merge_loc_conf(ngx_conf_t *cf, void *parent, void *child)
         return NGX_CONF_ERROR;
     }
 
-    if (ngx_conf_merge_expr_flag_value(cf,
-                                       &conf->clear_valueless_args,
+    if (ngx_conf_merge_expr_flag_value(cf, &conf->clear_valueless_args,
                                        prev->clear_valueless_args, 0)
         != NGX_OK)
     {
@@ -379,7 +371,8 @@ ngx_http_sorted_args_merge_loc_conf(ngx_conf_t *cf, void *parent, void *child)
         return NGX_CONF_ERROR;
     }
 
-    if (ngx_conf_merge_expr_flag_value(cf, &conf->overwrite, prev->overwrite, 0)
+    if (ngx_conf_merge_expr_flag_value(cf, &conf->overwrite,
+                                       prev->overwrite, 0)
         != NGX_OK)
     {
         return NGX_CONF_ERROR;
@@ -406,11 +399,11 @@ ngx_http_sorted_args_filter(ngx_conf_t *cf, ngx_command_t *cmd, void *conf)
 {
     ngx_http_sorted_args_loc_conf_t  *slcf = conf;
 
-    ngx_http_sorted_args_filter_conf_t  *filter_conf;
-    ngx_http_sorted_args_filter_t        parsed, *filter;
     ngx_str_t                           *value;
-    ngx_uint_t                           i, j, n, wildcards;
     ngx_flag_t                           exists;
+    ngx_uint_t                           i, j, n, wildcards;
+    ngx_http_sorted_args_filter_t        parsed, *filter;
+    ngx_http_sorted_args_filter_conf_t  *filter_conf;
 #if (NGX_EXPR)
     ngx_expr_when_id_t                   expr_id;
     ngx_conf_expr_ptr_ctx_t             *condition_ctx;
@@ -423,8 +416,8 @@ ngx_http_sorted_args_filter(ngx_conf_t *cf, ngx_command_t *cmd, void *conf)
 
     if (ngx_expr_find_ctx(slcf->filter, expr_id,
                           sizeof(ngx_conf_expr_ptr_ctx_t),
-                          offsetof(ngx_conf_expr_ptr_ctx_t,
-                          expr_id)) != NULL)
+                          offsetof(ngx_conf_expr_ptr_ctx_t, expr_id))
+        != NULL)
     {
         return "is duplicate";
     }
@@ -473,20 +466,21 @@ ngx_http_sorted_args_filter(ngx_conf_t *cf, ngx_command_t *cmd, void *conf)
         return "requires at least one argument name";
     }
 
-    if (cf->args->nelts == n + 1) {
+    if (cf->args->nelts == n + 1
+        && value[n].len == 1 && value[n].data[0] == '*')
+    {
+        if (filter_conf->mode == NGX_HTTP_SORTED_ARGS_MODE_REMOVE) {
+            filter_conf->mode = NGX_HTTP_SORTED_ARGS_MODE_CLEAR;
 
-        if (value[n].len == 1 && value[n].data[0] == '*') {
-            filter_conf->mode = filter_conf->mode
-                                == NGX_HTTP_SORTED_ARGS_MODE_REMOVE
-                                ? NGX_HTTP_SORTED_ARGS_MODE_CLEAR
-                                : NGX_HTTP_SORTED_ARGS_MODE_OFF;
-            goto save;
+        } else {
+            filter_conf->mode = NGX_HTTP_SORTED_ARGS_MODE_OFF;
         }
+
+        goto save;
     }
 
-    filter_conf->args = ngx_array_create(
-        cf->pool, cf->args->nelts - n,
-        sizeof(ngx_http_sorted_args_filter_t));
+    filter_conf->args = ngx_array_create(cf->pool, cf->args->nelts - n,
+                                         sizeof(*filter));
     if (filter_conf->args == NULL) {
         return NGX_CONF_ERROR;
     }
@@ -508,7 +502,6 @@ ngx_http_sorted_args_filter(ngx_conf_t *cf, ngx_command_t *cmd, void *conf)
         parsed.wildcard = NGX_HTTP_SORTED_ARGS_FILTER_EXACT;
 
         if (wildcards == 1) {
-
             if (value[i].len == 1) {
                 return "single wildcard is only supported as the only "
                        "argument name";
@@ -668,10 +661,10 @@ static ngx_int_t
 ngx_http_sorted_args_should_output_arg(ngx_http_sorted_args_runtime_conf_t *rcf,
     ngx_http_sorted_args_arg_t *arg)
 {
-    ngx_http_sorted_args_filter_conf_t  *filter_conf;
-    ngx_http_sorted_args_filter_t       *filter;
     ngx_int_t                            matched;
     ngx_uint_t                           i;
+    ngx_http_sorted_args_filter_t       *filter;
+    ngx_http_sorted_args_filter_conf_t  *filter_conf;
 
     if (rcf->clear_invalid_args && arg->key.len == 0) {
         return NGX_DECLINED;
@@ -735,8 +728,8 @@ static ngx_int_t
 ngx_http_sorted_args_dedupe_arg(ngx_http_sorted_args_runtime_conf_t *rcf,
     ngx_http_sorted_args_ctx_t *ctx, ngx_http_sorted_args_arg_t *arg)
 {
-    ngx_http_sorted_args_arg_t  *other;
     ngx_queue_t                 *q;
+    ngx_http_sorted_args_arg_t  *other;
 
     if (rcf->dedupe == NGX_HTTP_SORTED_ARGS_DEDUPE_OFF) {
         return NGX_OK;
@@ -750,8 +743,7 @@ ngx_http_sorted_args_dedupe_arg(ngx_http_sorted_args_runtime_conf_t *rcf,
 
         if (other == arg
             || ngx_http_sorted_args_same_key(arg, other) != NGX_OK
-            || ngx_http_sorted_args_should_output_arg(rcf, other)
-               != NGX_OK)
+            || ngx_http_sorted_args_should_output_arg(rcf, other) != NGX_OK)
         {
             continue;
         }
@@ -777,10 +769,10 @@ static ngx_int_t
 ngx_http_sorted_args_cmp_args(const ngx_queue_t *one,
     const ngx_queue_t *two)
 {
-    ngx_http_sorted_args_arg_t   *first, *second;
-    ngx_int_t                     rc;
+    ngx_int_t                    rc;
+    ngx_http_sorted_args_arg_t  *first, *second;
 
-    first  = ngx_queue_data(one, ngx_http_sorted_args_arg_t, queue);
+    first = ngx_queue_data(one, ngx_http_sorted_args_arg_t, queue);
     second = ngx_queue_data(two, ngx_http_sorted_args_arg_t, queue);
 
     rc = ngx_http_sorted_args_str_cmp(&first->key, &second->key);
@@ -795,15 +787,14 @@ ngx_http_sorted_args_cmp_args(const ngx_queue_t *one,
 static ngx_int_t
 ngx_http_sorted_args_process(ngx_http_request_t *r, ngx_str_t *result)
 {
-    ngx_http_sorted_args_loc_conf_t     *slcf;
-    ngx_http_sorted_args_runtime_conf_t  rcf;
+    u_char                              *p, *args, *ampersand, *equal, *last;
+    size_t                               args_len;
+    ngx_uint_t                           index;
+    ngx_queue_t                         *q, *next;
     ngx_http_sorted_args_ctx_t          *ctx;
     ngx_http_sorted_args_arg_t          *arg;
-    u_char                              *ampersand, *equal, *last;
-    ngx_queue_t                         *next, *q;
-    ngx_uint_t                           index;
-    u_char                              *p, *args;
-    size_t                               args_len;
+    ngx_http_sorted_args_loc_conf_t     *slcf;
+    ngx_http_sorted_args_runtime_conf_t  rcf;
 
     slcf = ngx_http_get_module_loc_conf(r, ngx_http_sorted_args_module);
 
@@ -826,25 +817,30 @@ ngx_http_sorted_args_process(ngx_http_request_t *r, ngx_str_t *result)
     if (rcf.filter != NULL
         && rcf.filter->mode == NGX_HTTP_SORTED_ARGS_MODE_CLEAR)
     {
-        result->len = 0;
-        result->data = (u_char *) "";
+        ngx_str_set(result, "");
         return NGX_OK;
     }
 
     ctx = ngx_http_get_module_ctx(r, ngx_http_sorted_args_module);
 
-    if (ctx == NULL) {
-        ctx = ngx_pcalloc(r->pool, sizeof(ngx_http_sorted_args_ctx_t));
+    if (ctx == NULL
+        || ctx->args.len != r->args.len
+        || ngx_memcmp(ctx->args.data, r->args.data, r->args.len) != 0)
+    {
+        ctx = ngx_palloc(r->pool, sizeof(*ctx) + r->args.len);
         if (ctx == NULL) {
             return NGX_ERROR;
         }
 
-        ngx_http_set_ctx(r, ctx, ngx_http_sorted_args_module);
+        /* Keep the parsed arguments independent of changes to r->args. */
+        ctx->args.len = r->args.len;
+        ctx->args.data = (u_char *) (ctx + 1);
+        ngx_memcpy(ctx->args.data, r->args.data, r->args.len);
 
         ngx_queue_init(&ctx->args_queue);
 
-        p = r->args.data;
-        last = p + r->args.len;
+        p = ctx->args.data;
+        last = p + ctx->args.len;
         index = 0;
 
         for ( /* void */ ; p < last; p++) {
@@ -858,8 +854,8 @@ ngx_http_sorted_args_process(ngx_http_request_t *r, ngx_str_t *result)
                 ampersand = last;
             }
 
-            equal = ngx_strlchr(p, last, '=');
-            if (equal == NULL || equal > ampersand) {
+            equal = ngx_strlchr(p, ampersand, '=');
+            if (equal == NULL) {
                 equal = ampersand;
             }
 
@@ -872,13 +868,18 @@ ngx_http_sorted_args_process(ngx_http_request_t *r, ngx_str_t *result)
 
             ngx_queue_insert_tail(&ctx->args_queue, &arg->queue);
 
+            if (ampersand == last) {
+                break;
+            }
+
             p = ampersand;
         }
 
         ngx_queue_sort(&ctx->args_queue, ngx_http_sorted_args_cmp_args);
+        ngx_http_set_ctx(r, ctx, ngx_http_sorted_args_module);
     }
 
-    args = ngx_pcalloc(r->pool, r->args.len + 2);
+    args = ngx_pcalloc(r->pool, ctx->args.len + 2);
     if (args == NULL) {
         return NGX_ERROR;
     }
@@ -892,7 +893,7 @@ ngx_http_sorted_args_process(ngx_http_request_t *r, ngx_str_t *result)
         q = ngx_queue_head(&ctx->args_queue);
     }
 
-    for (/* void */; q != ngx_queue_sentinel(&ctx->args_queue); q = next) {
+    for ( /* void */ ; q != ngx_queue_sentinel(&ctx->args_queue); q = next) {
 
         if (rcf.order == NGX_HTTP_SORTED_ARGS_ORDER_DESC) {
             next = ngx_queue_prev(q);
@@ -903,15 +904,11 @@ ngx_http_sorted_args_process(ngx_http_request_t *r, ngx_str_t *result)
 
         arg = ngx_queue_data(q, ngx_http_sorted_args_arg_t, queue);
 
-        if (ngx_http_sorted_args_should_output_arg(&rcf, arg)
-            != NGX_OK)
-        {
+        if (ngx_http_sorted_args_should_output_arg(&rcf, arg) != NGX_OK) {
             continue;
         }
 
-        if (ngx_http_sorted_args_dedupe_arg(&rcf, ctx, arg)
-            != NGX_OK)
-        {
+        if (ngx_http_sorted_args_dedupe_arg(&rcf, ctx, arg) != NGX_OK) {
             continue;
         }
 
@@ -931,17 +928,17 @@ static ngx_int_t
 ngx_http_sorted_args_variable(ngx_http_request_t *r,
     ngx_http_variable_value_t *v, uintptr_t data)
 {
-    ngx_str_t    result;
-    ngx_int_t    rc;
+    ngx_int_t  rc;
+    ngx_str_t  result;
 
     if (r->args.len == 0) {
-
         if (data == NGX_HTTP_SORTED_ARGS_VARIABLE_HAS_ARGS) {
             v->len = 1;
             v->valid = 1;
             v->no_cacheable = 0;
             v->not_found = 0;
             v->data = (u_char *) "?";
+
             return NGX_OK;
         }
 
@@ -955,7 +952,6 @@ ngx_http_sorted_args_variable(ngx_http_request_t *r,
     }
 
     if (data == NGX_HTTP_SORTED_ARGS_VARIABLE_IS_ARGS) {
-
         if (result.len == 0) {
             *v = ngx_http_variable_null_value;
             return NGX_OK;
@@ -971,7 +967,6 @@ ngx_http_sorted_args_variable(ngx_http_request_t *r,
     }
 
     if (data == NGX_HTTP_SORTED_ARGS_VARIABLE_HAS_ARGS) {
-
         v->len = 1;
         v->valid = 1;
         v->no_cacheable = 0;
@@ -997,14 +992,15 @@ ngx_http_sorted_args_variable(ngx_http_request_t *r,
 static ngx_int_t
 ngx_http_sorted_args_handler(ngx_http_request_t *r)
 {
-    ngx_http_sorted_args_loc_conf_t      *slcf;
-    ngx_str_t                             result;
-    ngx_int_t                             rc;
+    ngx_int_t                         rc;
+    ngx_str_t                         result;
+    ngx_http_sorted_args_loc_conf_t  *slcf;
 
     slcf = ngx_http_get_module_loc_conf(r, ngx_http_sorted_args_module);
 
 #if (NGX_EXPR)
-    if (!ngx_http_get_expr_flag_value(r, slcf->overwrite) || r->args.len == 0)
+    if (!ngx_http_get_expr_flag_value(r, slcf->overwrite)
+        || r->args.len == 0)
     {
         return NGX_DECLINED;
     }
@@ -1019,8 +1015,7 @@ ngx_http_sorted_args_handler(ngx_http_request_t *r)
         return rc;
     }
 
-    r->args.data = result.data;
-    r->args.len = result.len;
+    r->args = result;
 
     return NGX_DECLINED;
 }
