@@ -19,7 +19,7 @@ select STDERR; $| = 1;
 select STDOUT; $| = 1;
 
 my $t = Test::Nginx->new()->has(qw/http rewrite ngx_expr_module
-	ngx_http_sorted_args_module/)->plan(20);
+	ngx_http_sorted_args_module/)->plan(24);
 
 $t->write_file_expand('nginx.conf', <<'EOF');
 
@@ -83,6 +83,13 @@ http {
             sorted_args_filter off;
             sorted_args_dedupe last;
             return 200 "$sorted_args";
+        }
+
+        location /grouped {
+            sorted_args_dedupe first;
+            sorted_args_order desc;
+            sorted_args_clear_valueless_args on;
+            return 200 "$sorted_is_args$sorted_args|$sorted_has_args";
         }
 
         location /overwrite {
@@ -157,6 +164,11 @@ is(content('/first?b=2&a=1&a=3&c=4'), 'a=1&b=2&c=4',
 	'keep first duplicate');
 is(content('/last?b=2&a=1&a=3&c=4'), 'a=3&b=2&c=4',
 	'keep last duplicate');
+is(content('/default?&'), '||?', 'one empty argument');
+is(content('/default?&&'), '&|?|&', 'empty arguments with a separator');
+is(content('/grouped?a=&b=1&a=9&a=2&b=0'), '?b=1&a=9|&',
+	'pick the first retained value before descending sort');
+is(content('/grouped?a=&a&secret=x'), '|?', 'no retained arguments');
 is(content('/overwrite?secret=x&b=2&a=1'), 'a=1&b=2',
 	'overwrite request arguments');
 is(content('/changed?b=2&a=1'), 'a=1&b=2|?c=3&d=4|&',

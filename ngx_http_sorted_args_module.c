@@ -106,13 +106,10 @@ static ngx_int_t ngx_http_sorted_args_should_output_arg(
     ngx_http_sorted_args_runtime_conf_t *rcf, ngx_http_sorted_args_arg_t *arg);
 static ngx_int_t ngx_http_sorted_args_same_key(
     ngx_http_sorted_args_arg_t *one, ngx_http_sorted_args_arg_t *two);
-static ngx_int_t ngx_http_sorted_args_dedupe_arg(
-    ngx_http_sorted_args_runtime_conf_t *rcf,
-    ngx_http_sorted_args_ctx_t *ctx, ngx_http_sorted_args_arg_t *arg);
 static ngx_int_t ngx_http_sorted_args_cmp_args(const ngx_queue_t *one,
     const ngx_queue_t *two);
 static ngx_int_t ngx_http_sorted_args_process(ngx_http_request_t *r,
-    ngx_str_t *result);
+    ngx_str_t *result, ngx_uint_t test_only);
 static ngx_int_t ngx_http_sorted_args_variable(ngx_http_request_t *r,
     ngx_http_variable_value_t *v, uintptr_t data);
 static ngx_int_t ngx_http_sorted_args_handler(ngx_http_request_t *r);
@@ -725,47 +722,6 @@ ngx_http_sorted_args_same_key(ngx_http_sorted_args_arg_t *one,
 
 
 static ngx_int_t
-ngx_http_sorted_args_dedupe_arg(ngx_http_sorted_args_runtime_conf_t *rcf,
-    ngx_http_sorted_args_ctx_t *ctx, ngx_http_sorted_args_arg_t *arg)
-{
-    ngx_queue_t                 *q;
-    ngx_http_sorted_args_arg_t  *other;
-
-    if (rcf->dedupe == NGX_HTTP_SORTED_ARGS_DEDUPE_OFF) {
-        return NGX_OK;
-    }
-
-    for (q = ngx_queue_head(&ctx->args_queue);
-         q != ngx_queue_sentinel(&ctx->args_queue);
-         q = ngx_queue_next(q))
-    {
-        other = ngx_queue_data(q, ngx_http_sorted_args_arg_t, queue);
-
-        if (other == arg
-            || ngx_http_sorted_args_same_key(arg, other) != NGX_OK
-            || ngx_http_sorted_args_should_output_arg(rcf, other) != NGX_OK)
-        {
-            continue;
-        }
-
-        if (rcf->dedupe == NGX_HTTP_SORTED_ARGS_DEDUPE_FIRST
-            && other->index < arg->index)
-        {
-            return NGX_DECLINED;
-        }
-
-        if (rcf->dedupe == NGX_HTTP_SORTED_ARGS_DEDUPE_LAST
-            && other->index > arg->index)
-        {
-            return NGX_DECLINED;
-        }
-    }
-
-    return NGX_OK;
-}
-
-
-static ngx_int_t
 ngx_http_sorted_args_cmp_args(const ngx_queue_t *one,
     const ngx_queue_t *two)
 {
@@ -785,14 +741,14 @@ ngx_http_sorted_args_cmp_args(const ngx_queue_t *one,
 
 
 static ngx_int_t
-ngx_http_sorted_args_process(ngx_http_request_t *r, ngx_str_t *result)
+ngx_http_sorted_args_process(ngx_http_request_t *r, ngx_str_t *result,
+    ngx_uint_t test_only)
 {
     u_char                              *p, *args, *ampersand, *equal, *last;
-    size_t                               args_len;
-    ngx_uint_t                           index;
+    ngx_uint_t                           index, empty;
     ngx_queue_t                         *q, *next;
     ngx_http_sorted_args_ctx_t          *ctx;
-    ngx_http_sorted_args_arg_t          *arg;
+    ngx_http_sorted_args_arg_t          *arg, *other;
     ngx_http_sorted_args_loc_conf_t     *slcf;
     ngx_http_sorted_args_runtime_conf_t  rcf;
 
@@ -879,9 +835,15 @@ ngx_http_sorted_args_process(ngx_http_request_t *r, ngx_str_t *result)
         ngx_http_set_ctx(r, ctx, ngx_http_sorted_args_module);
     }
 
-    args = ngx_pcalloc(r->pool, ctx->args.len + 2);
-    if (args == NULL) {
-        return NGX_ERROR;
+    ngx_str_null(result);
+    empty = 0;
+    args = NULL;
+
+    if (!test_only) {
+        args = ngx_pnalloc(r->pool, ctx->args.len + 1);
+        if (args == NULL) {
+            return NGX_ERROR;
+        }
     }
 
     p = args;
@@ -908,17 +870,56 @@ ngx_http_sorted_args_process(ngx_http_request_t *r, ngx_str_t *result)
             continue;
         }
 
-        if (ngx_http_sorted_args_dedupe_arg(&rcf, ctx, arg) != NGX_OK) {
+        /* Equal keys are adjacent, but values are not in input order. */
+        if (rcf.dedupe != NGX_HTTP_SORTED_ARGS_DEDUPE_OFF) {
+            while (next != ngx_queue_sentinel(&ctx->args_queue)) {
+                other = ngx_queue_data(next, ngx_http_sorted_args_arg_t, queue);
+                if (ngx_http_sorted_args_same_key(arg, other) != NGX_OK) {
+                    break;
+                }
+
+                if (rcf.order == NGX_HTTP_SORTED_ARGS_ORDER_DESC) {
+                    next = ngx_queue_prev(next);
+
+                } else {
+                    next = ngx_queue_next(next);
+                }
+
+                if (ngx_http_sorted_args_should_output_arg(&rcf, other)
+                    != NGX_OK)
+                {
+                    continue;
+                }
+
+                if ((rcf.dedupe == NGX_HTTP_SORTED_ARGS_DEDUPE_FIRST
+                     && other->index < arg->index)
+                    || (rcf.dedupe == NGX_HTTP_SORTED_ARGS_DEDUPE_LAST
+                        && other->index > arg->index))
+                {
+                    arg = other;
+                }
+            }
+        }
+
+        if (test_only) {
+            /* Two empty arguments still produce a separator. */
+            if (arg->complete.len || empty) {
+                ngx_str_set(result, "&");
+                return NGX_OK;
+            }
+
+            empty = 1;
             continue;
         }
 
-        p = ngx_sprintf(p, "%V&", &arg->complete);
+        p = ngx_cpymem(p, arg->complete.data, arg->complete.len);
+        *p++ = '&';
     }
 
-    args_len = (p > args) ? p - args - 1 : 0;
-
-    result->data = args;
-    result->len = args_len;
+    if (!test_only) {
+        result->data = args;
+        result->len = (p > args) ? p - args - 1 : 0;
+    }
 
     return NGX_OK;
 }
@@ -928,8 +929,9 @@ static ngx_int_t
 ngx_http_sorted_args_variable(ngx_http_request_t *r,
     ngx_http_variable_value_t *v, uintptr_t data)
 {
-    ngx_int_t  rc;
-    ngx_str_t  result;
+    ngx_int_t   rc;
+    ngx_str_t   result;
+    ngx_uint_t  test_only;
 
     if (r->args.len == 0) {
         if (data == NGX_HTTP_SORTED_ARGS_VARIABLE_HAS_ARGS) {
@@ -946,7 +948,9 @@ ngx_http_sorted_args_variable(ngx_http_request_t *r,
         return NGX_OK;
     }
 
-    rc = ngx_http_sorted_args_process(r, &result);
+    test_only = (data != NGX_HTTP_SORTED_ARGS_VARIABLE_ARGS);
+
+    rc = ngx_http_sorted_args_process(r, &result, test_only);
     if (rc != NGX_OK) {
         return rc;
     }
@@ -1010,7 +1014,7 @@ ngx_http_sorted_args_handler(ngx_http_request_t *r)
     }
 #endif
 
-    rc = ngx_http_sorted_args_process(r, &result);
+    rc = ngx_http_sorted_args_process(r, &result, 0);
     if (rc != NGX_OK) {
         return rc;
     }
